@@ -300,6 +300,51 @@
     '';
   };
 
+  # Smart home. Home Assistant controls the TRÅDFRI gateway's bulbs and, through the nRF52840 Thread radio, Matter bulbs
+  services.home-assistant = {
+    enable = true;
+    extraComponents = [
+      # Onboarding
+      "default_config"
+      "esphome"
+      "met"
+
+      "homekit" # bridge to Apple Home, for Siri
+      "matter"
+      "otbr"
+      "thread"
+      "tradfri"
+    ];
+    config.default_config = { };
+    openFirewallForComponents = true;
+    package = pkgs.home-assistant.override {
+      packageOverrides = self: super: {
+        # 0.2.x stalls the DTLS handshake with the TRÅDFRI gateway after ServerHelloDone
+        dtlssocket = super.dtlssocket.overridePythonAttrs (_: rec {
+          version = "0.1.19";
+          src = pkgs.fetchPypi {
+            pname = "DTLSSocket";
+            inherit version;
+            hash = "sha256-hKwWkQ/K+FTgn2Gs8Pynz/ihuVeO8grqekPPbGK5eDI=";
+          };
+        });
+      };
+    };
+  };
+  services.matterjs-server.enable = true;
+  services.openthread-border-router = {
+    enable = true;
+    backboneInterfaces = [ "wlan0" ];
+    radio.device = "/dev/serial/by-id/usb-Nordic_Semiconductor_nRF528xx_OpenThread_Device_C3BE55CF60C6-if00";
+  };
+  networking.firewall = {
+    allowedTCPPorts = [ 8123 ]; # Home Assistant, for the phone app
+    allowedUDPPorts = [
+      5353 # mDNS, which Matter uses to find devices
+      5540 # Matter
+    ];
+  };
+
   # Games
   programs.steam.enable = true;
   programs.gamescope.enable = true;
