@@ -50,6 +50,66 @@
     enable = true;
     alsa.enable = true;
     pulse.enable = true;
+
+    # Room EQ, fitted to the three-seat average of the 2026-11-26 measurements in ~/speaker-calibration.
+    # The 400 Hz boosts are fitted to the 2026-11-27 measurements, taken with the EQ on.
+    # The flavour layer runs after the correction. Its preamp must cut at least as much as the
+    # largest boost of both layers combined, now +9.9 dB at 32 Hz
+    extraConfig.pipewire."60-room-eq"."context.modules" =
+      let
+        peak = freq: gain: q: { type = "bq_peaking"; inherit freq gain q; };
+        left = [
+          (peak 32.0 6.0 0.9)
+          (peak 45.3 (-12.0) 12.0)
+          (peak 58.9 (-6.0) 5.8)
+          (peak 76.8 (-6.1) 5.8)
+          (peak 270.0 (-2.0) 3.0)
+          (peak 415.0 3.0 2.8)
+          (peak 2320.0 (-3.7) 2.3)
+          { type = "bq_highshelf"; freq = 2530.0; gain = 6.0; q = 0.707; }
+        ];
+        right = [
+          (peak 32.0 6.0 0.9)
+          (peak 46.2 (-2.1) 12.0)
+          (peak 78.8 (-3.6) 12.0)
+          (peak 410.0 3.0 1.8)
+          (peak 2490.0 (-2.8) 2.4)
+          { type = "bq_highshelf"; freq = 2510.0; gain = 6.0; q = 0.707; }
+        ];
+        flavour = [
+          { type = "bq_highshelf"; freq = 0.0; gain = -10.0; q = 1.0; }  # preamp
+          { type = "bq_lowshelf"; freq = 105.0; gain = 4.0; q = 0.707; } # bass
+        ];
+      in
+      [
+        {
+          name = "libpipewire-module-filter-chain";
+          args = {
+            "node.description" = "Room EQ";
+            "media.name" = "Room EQ";
+            "audio.channels" = 2;
+            "audio.position" = [ "FL" "FR" ];
+            "filter.graph" = {
+              nodes = [
+                { type = "builtin"; name = "left"; label = "param_eq"; config.filters = left ++ flavour; }
+                { type = "builtin"; name = "right"; label = "param_eq"; config.filters = right ++ flavour; }
+              ];
+              inputs = [ "left:In 1" "right:In 1" ];
+              outputs = [ "left:Out 1" "right:Out 1" ];
+            };
+            "capture.props" = {
+              "node.name" = "room_eq";
+              "media.class" = "Audio/Sink";
+              "priority.session" = 2000; # above the HDMI sink, so it becomes the default
+            };
+            "playback.props" = {
+              "node.name" = "room_eq.output";
+              "node.passive" = true;
+              "target.object" = "alsa_output.pci-0000_05_00.1.hdmi-stereo";
+            };
+          };
+        }
+      ];
   };
 
   # Networking
