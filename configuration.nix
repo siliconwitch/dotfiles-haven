@@ -37,7 +37,10 @@
   '';
   # While locked, /home/raj is this read-only directory on the tv volume, so nothing lands there unencrypted.
   # Boot only (!), because a rebuild would otherwise reset the mounted volume's ownership
-  systemd.tmpfiles.rules = [ "d! /home/raj 0555 root root -" ];
+  systemd.tmpfiles.rules = [
+    "d! /home/raj 0555 root root -"
+    "f ${config.services.home-assistant.configDir}/automations.yaml 0644 hass hass -" # written by the Home Assistant automation editor
+  ];
 
   # Hardware & firmware
   hardware.enableAllFirmware = true;
@@ -317,7 +320,10 @@
       "thread"
       "tradfri"
     ];
-    config.default_config = { };
+    config = {
+      default_config = { };
+      "automation ui" = "!include automations.yaml";
+    };
     openFirewallForComponents = true;
     package = pkgs.home-assistant.override {
       packageOverrides = self: super: {
