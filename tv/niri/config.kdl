@@ -15,6 +15,7 @@ output "HDMI-A-1" {
 spawn-sh-at-startup "chromium --user-data-dir=$HOME/.local/share/youtube-tv --user-agent='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Cobalt/25.lts.30.1034943-gold (unlike Gecko) v8/8.8.278.17-jit gles Starboard/15' --app=https://www.youtube.com/tv"
 spawn-sh-at-startup "steam -gamepadui"
 spawn-sh-at-startup "foot"
+spawn-sh-at-startup "foot --server"
 
 // Volume bar. The volume keys write to its FIFO
 spawn-sh-at-startup "mkfifo $XDG_RUNTIME_DIR/wob; tail -f $XDG_RUNTIME_DIR/wob | wob"
@@ -24,6 +25,7 @@ binds {
     Mod+2                       hotkey-overlay-title="Steam"                        { focus-workspace "steam"; }
     Mod+3                       hotkey-overlay-title="Terminal & browser"           { focus-workspace "desk"; }
 
+    Mod+Space                   hotkey-overlay-title="Launcher"                     { spawn-sh "w=$(niri msg --json windows | jq -r 'map(select(.app_id == \"launcher\")) | first | .id // empty'); if [ -n \"$w\" ]; then niri msg action close-window --id \"$w\"; else footclient --app-id=launcher -o colors-dark.alpha=0.9 -o colors-dark.blur=no launtui; fi"; }
     Mod+T                       hotkey-overlay-title="Terminal"                     { spawn "foot"; }
     Mod+B                       hotkey-overlay-title="Browser"                      { spawn "chromium"; }
 
@@ -84,6 +86,13 @@ window-rule {
     match app-id="^foot$"
     match app-id="^chromium-browser$"
     open-on-workspace "desk"
+}
+
+window-rule {
+    match app-id="^launcher$"
+    open-floating true
+    default-column-width { fixed 700; }
+    default-window-height { fixed 450; }
 }
 
 hotkey-overlay {

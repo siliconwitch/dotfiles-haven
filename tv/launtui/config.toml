@@ -1,0 +1,17 @@
+[run]
+exclude = ["Foot Client", "Foot Server"]
+
+[passwords]
+enabled = false
+
+[projects]
+enabled = false
+
+[web]
+search_url = "https://www.google.com/search?q=%s"
+
+[emoji]
+enabled = false
+
+[battery]
+enabled = false

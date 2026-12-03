@@ -7,14 +7,19 @@
       url = "github:nix-community/lanzaboote/v1.2.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    launtui = {
+      url = "github:siliconwitch/launtui";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
   };
 
-  outputs = { nixpkgs, lanzaboote, ... }: {
+  outputs = { nixpkgs, lanzaboote, launtui, ... }: {
     nixosConfigurations.haven = nixpkgs.lib.nixosSystem {
       modules = [
         ./configuration.nix
         ./hardware-configuration.nix
         lanzaboote.nixosModules.lanzaboote
+        launtui.nixosModules.default
       ];
     };
   };

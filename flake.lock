@@ -55,6 +55,26 @@
         "type": "github"
       }
     },
+    "launtui": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1794837582,
+        "narHash": "sha256-Ejm/jZCkzwMARDM/9pUexKPkPfrOPbyCZjHdz96ym6I=",
+        "owner": "siliconwitch",
+        "repo": "launtui",
+        "rev": "79b4d45d8c47e8a6762e5de58748ec8b1e7c1b20",
+        "type": "github"
+      },
+      "original": {
+        "owner": "siliconwitch",
+        "repo": "launtui",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1794890597,
@@ -96,6 +116,7 @@
     "root": {
       "inputs": {
         "lanzaboote": "lanzaboote",
+        "launtui": "launtui",
         "nixpkgs": "nixpkgs"
       }
     },

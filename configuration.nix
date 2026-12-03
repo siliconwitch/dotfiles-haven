@@ -168,6 +168,8 @@
   environment.etc."niri/config.kdl".source = ./tv/niri/config.kdl;
   environment.etc."xdg/foot/foot.ini".source = ./tv/foot/foot.ini;
   environment.etc."wob/wob.ini".source = ./tv/wob/wob.ini;
+  environment.etc."launtui/config.toml".source = ./tv/launtui/config.toml;
+  environment.sessionVariables.LAUNTUI_CONFIG = "/etc/launtui/config.toml";
 
   # Projector power. niri's Mod+Escape starts this as tv, so it runs as root with its own ADB key and server
   systemd.services.projector-toggle = {
@@ -395,6 +397,7 @@
     chromium
     foot                             # terminal
     pulseaudio                       # pactl (talks to pipewire-pulse)
+    vlc                              # media player
     wob                              # volume bar
     xwayland-satellite               # X11 support, for Steam
 
@@ -439,6 +442,8 @@
 
   # Specific to projects & apps
   programs.direnv.enable = true;
+  programs.localsend.enable = true; # also opens its firewall port
+  services.launtui.enable = true;
   nixpkgs.overlays = [
     (final: prev: {
       # Prevent chrome bugging us for passwords
