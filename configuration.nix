@@ -339,6 +339,13 @@
     backboneInterfaces = [ "wlan0" ];
     radio.device = "/dev/serial/by-id/usb-Nordic_Semiconductor_nRF528xx_OpenThread_Device_C3BE55CF60C6-if00";
   };
+  # dhcpcd disables the kernel RA handling, so haven gets no route to the on-link prefix the border router advertises on Wi-Fi
+  networking.interfaces.wlan0.ipv6.routes = [
+    {
+      address = "fda4:2d88:d68f:fb66::"; # derived from the Thread extended PAN ID
+      prefixLength = 64;
+    }
+  ];
   networking.firewall = {
     allowedTCPPorts = [ 8123 ]; # Home Assistant, for the phone app
     allowedUDPPorts = [
