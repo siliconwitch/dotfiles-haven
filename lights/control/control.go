@@ -1,0 +1,372 @@
+// Package control turns remote presses, wheel turns and scene requests into bulb commands.
+package control
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"lights/matter"
+)
+
+type Config struct {
+	Listen  string          `json:"listen"`
+	Remotes []uint64        `json:"remotes"` // Matter node IDs
+	Kelvin  int             `json:"kelvin"`
+	Dial    Dial            `json:"dial"`
+	Bulbs   map[string]Bulb `json:"bulbs"`
+}
+
+type Dial struct {
+	Start int `json:"start"` // percent, after a single click
+	Min   int `json:"min"`   // percent
+	Step  int `json:"step"`  // percent per click of the wheel
+}
+
+type Bulb struct {
+	Node   uint64 `json:"node"`
+	Offset int    `json:"offset"` // brightness is min(100, dial + offset) percent
+	Cinema int    `json:"cinema"` // brightness in cinema mode in percent, 0 for off
+}
+
+var ErrUnknownScene = errors.New("unknown scene")
+
+const (
+	off = iota
+	on
+	cinema
+)
+
+type Controller struct {
+	client *matter.Client
+	dial   Dial
+	mireds int
+
+	mutex   sync.Mutex
+	mode    int
+	level   int            // the dial, in percent
+	buttons map[button]int // +1 for clockwise, -1 for counterclockwise, 0 for the button
+	counted map[button]int // presses counted so far in the current multi-press
+	bulbs   map[uint64]*bulb
+}
+
+type bulb struct {
+	offset  int
+	cinema  int
+	state   state        // the newest state sent or reported
+	pending chan command // the newest command waiting to be sent, so a turn of the wheel never queues
+	busy    bool         // a command is pending or being sent, so reports from the bulb are stale
+}
+
+type state struct {
+	on     bool
+	level  int // 1-254
+	mireds int
+}
+
+type command struct {
+	state  state
+	colour bool
+}
+
+type button struct {
+	node     uint64
+	endpoint int
+}
+
+func New(ctx context.Context, client *matter.Client, config Config) (*Controller, error) {
+	nodes, err := client.Listen(ctx)
+
+	if err != nil {
+		return nil, err
+	}
+
+	attributes := map[uint64]map[string]json.RawMessage{}
+	for _, node := range nodes {
+		attributes[node.ID] = node.Attributes
+	}
+
+	controller := &Controller{
+		client:  client,
+		dial:    config.Dial,
+		mireds:  (1000000 + config.Kelvin/2) / config.Kelvin,
+		mode:    off,
+		level:   config.Dial.Start,
+		buttons: map[button]int{},
+		counted: map[button]int{},
+		bulbs:   map[uint64]*bulb{},
+	}
+
+	for name, bulbConfig := range config.Bulbs {
+		nodeAttributes, ok := attributes[bulbConfig.Node]
+
+		if !ok {
+			return nil, fmt.Errorf("bulb %s: node %d is not commissioned", name, bulbConfig.Node)
+		}
+
+		bulb := &bulb{
+			offset:  bulbConfig.Offset,
+			cinema:  bulbConfig.Cinema,
+			state:   state{false, 254, 0},
+			pending: make(chan command, 1),
+		}
+		json.Unmarshal(nodeAttributes["1/6/0"], &bulb.state.on)
+		json.Unmarshal(nodeAttributes["1/8/0"], &bulb.state.level)
+		json.Unmarshal(nodeAttributes["1/768/7"], &bulb.state.mireds)
+
+		controller.bulbs[bulbConfig.Node] = bulb
+		go controller.send(bulbConfig.Node, bulb)
+	}
+
+	// Each switch endpoint carries semantic tags, and namespace 0x43 says what it does
+	for _, node := range config.Remotes {
+		nodeAttributes, ok := attributes[node]
+
+		if !ok {
+			return nil, fmt.Errorf("remote: node %d is not commissioned", node)
+		}
+
+		for path, value := range nodeAttributes {
+			endpointText, found := strings.CutSuffix(path, "/29/4")
+
+			if !found || endpointText == "0" {
+				continue
+			}
+
+			endpoint, err := strconv.Atoi(endpointText)
+
+			if err != nil {
+				return nil, fmt.Errorf("remote %d: attribute %s: %w", node, path, err)
+			}
+
+			var tags []struct {
+				Namespace int `json:"1"`
+				Tag       int `json:"2"`
+			}
+			err = json.Unmarshal(value, &tags)
+
+			if err != nil {
+				return nil, fmt.Errorf("remote %d endpoint %d: %w", node, endpoint, err)
+			}
+
+			for _, tag := range tags {
+				switch {
+				case tag.Namespace == 0x43 && tag.Tag == 2: // Toggle
+					controller.buttons[button{node, endpoint}] = 0
+				case tag.Namespace == 0x43 && tag.Tag == 3: // Up
+					controller.buttons[button{node, endpoint}] = 1
+				case tag.Namespace == 0x43 && tag.Tag == 4: // Down
+					controller.buttons[button{node, endpoint}] = -1
+				}
+			}
+		}
+	}
+
+	return controller, nil
+}
+
+func (c *Controller) HandleEvent(event matter.Event) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	switch event.Name {
+	case "attribute_updated":
+		var fields []json.RawMessage
+		json.Unmarshal(event.Data, &fields)
+
+		if len(fields) != 3 {
+			return
+		}
+
+		var node uint64
+		var path string
+		json.Unmarshal(fields[0], &node)
+		json.Unmarshal(fields[1], &path)
+
+		bulb, ok := c.bulbs[node]
+
+		if !ok || bulb.busy {
+			return
+		}
+
+		switch path {
+		case "1/6/0":
+			json.Unmarshal(fields[2], &bulb.state.on)
+		case "1/8/0":
+			json.Unmarshal(fields[2], &bulb.state.level)
+		case "1/768/7":
+			json.Unmarshal(fields[2], &bulb.state.mireds)
+		}
+
+	case "node_event":
+		var nodeEvent matter.NodeEvent
+		json.Unmarshal(event.Data, &nodeEvent)
+
+		pressed := button{nodeEvent.Node, nodeEvent.Endpoint}
+		direction, ok := c.buttons[pressed]
+
+		if !ok || nodeEvent.Cluster != 0x3b {
+			return
+		}
+
+		var data struct {
+			Current int `json:"currentNumberOfPressesCounted"`
+			Total   int `json:"totalNumberOfPressesCounted"`
+		}
+		json.Unmarshal(nodeEvent.Data, &data)
+
+		// The wheel reports each click as a press, like the button. InitialPress starts a multi-press, MultiPressOngoing
+		// counts each further press and MultiPressComplete ends it, so each event acts on the presses not yet counted
+		previous := c.counted[pressed]
+		count := 0
+		switch nodeEvent.Event {
+		case 1: // InitialPress
+			previous, count = 0, 1
+		case 5: // MultiPressOngoing
+			count = data.Current
+		case 6: // MultiPressComplete
+			count = data.Total
+		default:
+			return
+		}
+
+		c.counted[pressed] = count
+		if nodeEvent.Event == 6 {
+			c.counted[pressed] = 0
+		}
+
+		if count <= previous {
+			return
+		}
+
+		// The first click acts at once. A second click overrides it, and each bulb sends only its newest state
+		if direction == 0 && previous == 0 {
+			anyOff := false
+			for _, bulb := range c.bulbs {
+				anyOff = anyOff || !bulb.state.on
+			}
+
+			if anyOff {
+				c.level = c.dial.Start
+				c.apply(on)
+			} else {
+				c.apply(off)
+			}
+		}
+
+		if direction == 0 && previous < 2 && count >= 2 {
+			c.apply(cinema)
+		}
+
+		if direction == 0 || c.mode != on {
+			return
+		}
+
+		c.level = min(max(c.level+direction*(count-previous)*c.dial.Step, c.dial.Min), 100)
+		c.apply(on)
+	}
+}
+
+func (c *Controller) Scene(name string) error {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	switch name {
+	case "on":
+		c.level = c.dial.Start
+		c.apply(on)
+	case "off":
+		c.apply(off)
+	case "cinema":
+		c.apply(cinema)
+	default:
+		return ErrUnknownScene
+	}
+
+	return nil
+}
+
+// apply sends every bulb its brightness for the mode. The caller holds the mutex
+func (c *Controller) apply(mode int) {
+	c.mode = mode
+
+	for _, bulb := range c.bulbs {
+		percent := 0
+		switch mode {
+		case on:
+			percent = min(100, c.level+bulb.offset)
+		case cinema:
+			percent = bulb.cinema
+		}
+
+		wanted := state{false, bulb.state.level, bulb.state.mireds}
+		if percent > 0 {
+			wanted = state{true, max(1, (percent*254+50)/100), c.mireds}
+		}
+
+		if wanted == bulb.state {
+			continue
+		}
+
+		// A replaced command may have been the one to change the colour, so its replacement must do it instead
+		colour := wanted.on && wanted.mireds != bulb.state.mireds
+		select {
+		case replaced := <-bulb.pending:
+			colour = wanted.on && (colour || replaced.colour)
+		default:
+		}
+
+		bulb.pending <- command{wanted, colour}
+		bulb.busy = true
+		bulb.state = wanted
+	}
+}
+
+func (c *Controller) send(node uint64, bulb *bulb) {
+	for pending := range bulb.pending {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+
+		// optionsMask and optionsOverride set ExecuteIfOff, so the bulb turns on at the new colour
+		if pending.colour {
+			_, err := c.client.Command(ctx, "device_command", map[string]any{
+				"node_id":      node,
+				"endpoint_id":  1,
+				"cluster_id":   0x300,
+				"command_name": "MoveToColorTemperature",
+				"payload":      map[string]int{"colorTemperatureMireds": pending.state.mireds, "transitionTime": 0, "optionsMask": 1, "optionsOverride": 1},
+			})
+
+			if err != nil {
+				log.Printf("bulb %d: %v", node, err)
+			}
+		}
+
+		levelCommand := map[string]any{"node_id": node, "endpoint_id": 1, "cluster_id": 6, "command_name": "Off", "payload": struct{}{}}
+		if pending.state.on {
+			levelCommand = map[string]any{
+				"node_id":      node,
+				"endpoint_id":  1,
+				"cluster_id":   8,
+				"command_name": "MoveToLevelWithOnOff",
+				"payload":      map[string]int{"level": pending.state.level, "transitionTime": 0, "optionsMask": 0, "optionsOverride": 0},
+			}
+		}
+
+		_, err := c.client.Command(ctx, "device_command", levelCommand)
+		cancel()
+
+		if err != nil {
+			log.Printf("bulb %d: %v", node, err)
+		}
+
+		c.mutex.Lock()
+		bulb.busy = len(bulb.pending) > 0
+		c.mutex.Unlock()
+	}
+}

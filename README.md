@@ -7,6 +7,7 @@ NixOS for the ASUS PN51-E1 under the projector. It is a media center for the cou
 - **Nix defines the OS**: `configuration.nix` (+ machine-generated `hardware-configuration.nix`) describes the system and installs all packages.
 - **raj's dotfiles**: `zsh/`, `git/` and `nvim/`. The repo is cloned as raj's `~/.config`, so they land in place without symlinking.
 - **TV dotfiles**: `tv/niri/`, `tv/foot/` and `tv/wob/`. Nix installs them into `/etc`, because raj's home is still locked when the TV logs in.
+- **Smart home**: `lights/`, a Go service that controls the Matter bulbs. See [Smart home](#smart-home).
 
 ## Users and encryption
 
@@ -238,6 +239,46 @@ To set it up:
     sudo systemctl start --no-block storagebox-backup
     journalctl -fu storagebox-backup
     ```
+
+## Smart home
+
+`lights` controls the Matter bulbs in the living room and hallway from the BILRESA scroll wheels and from scene requests. It sends commands through matterjs-server, which holds the Matter fabric, and the nRF52840 Thread radio. The `lights.json` block in `configuration.nix` declares the remotes, the bulbs by Matter node ID, their brightness and the colour temperature.
+
+Every remote and every channel on it does the same:
+
+- **Single click:** when any bulb is off, turns every bulb on at `min(100, dial + offset)` percent with the dial at its start. Otherwise turns every bulb off.
+- **Double click:** cinema mode. Every bulb goes to its `cinema` brightness, or off.
+- **Wheel:** moves the dial, outside cinema mode and while the bulbs are on.
+
+To set the same states from elsewhere, for example from a Siri Shortcut's "Get Contents of URL" action with method POST, use the scene `on`, `off` or `cinema`:
+
+```sh
+curl -X POST http://haven.local:8080/scene/on
+```
+
+To add a device:
+
+1. Put the device in pairing mode, then pair it over Bluetooth with the code on its label. `<code>` is the 11-digit code or the `MT:` text of the QR code. The command prints the device's node ID:
+
+    ```sh
+    lights pair <code>
+    ```
+
+2. For a remote, print its events while pressing and turning it, to check that haven receives them:
+
+    ```sh
+    lights watch
+    ```
+
+3. Add the node ID to the `lights.json` block in `configuration.nix` and rebuild.
+
+To remove a device, delete it from `configuration.nix`, rebuild, then:
+
+```sh
+lights remove <node>
+```
+
+The Matter fabric keys live in `/var/lib/private/matterjs-server` and the Thread network key in `/var/lib/thread`, and nothing backs them up. To move to a new machine, copy both directories across before matterjs-server and otbr-agent first start. Without them, every bulb and remote needs a factory reset and pairing again. The Thread radio holds no network state, so a new one works with the copied directories.
 
 ## Rebuilds
 

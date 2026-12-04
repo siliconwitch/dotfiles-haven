@@ -39,7 +39,6 @@
   # Boot only (!), because a rebuild would otherwise reset the mounted volume's ownership
   systemd.tmpfiles.rules = [
     "d! /home/raj 0555 root root -"
-    "f ${config.services.home-assistant.configDir}/automations.yaml 0644 hass hass -" # written by the Home Assistant automation editor
   ];
 
   # Hardware & firmware
@@ -305,41 +304,37 @@
     '';
   };
 
-  # Smart home. Home Assistant controls the TRÅDFRI gateway's bulbs and, through the nRF52840 Thread radio, Matter bulbs
-  services.home-assistant = {
-    enable = true;
-    extraComponents = [
-      # Onboarding
-      "default_config"
-      "esphome"
-      "met"
-
-      "homekit" # bridge to Apple Home, for Siri
-      "matter"
-      "otbr"
-      "thread"
-      "tradfri"
-    ];
-    config = {
-      default_config = { };
-      "automation ui" = "!include automations.yaml";
-    };
-    openFirewallForComponents = true;
-    package = pkgs.home-assistant.override {
-      packageOverrides = self: super: {
-        # 0.2.x stalls the DTLS handshake with the TRÅDFRI gateway after ServerHelloDone
-        dtlssocket = super.dtlssocket.overridePythonAttrs (_: rec {
-          version = "0.1.19";
-          src = pkgs.fetchPypi {
-            pname = "DTLSSocket";
-            inherit version;
-            hash = "sha256-hKwWkQ/K+FTgn2Gs8Pynz/ihuVeO8grqekPPbGK5eDI=";
-          };
-        });
-      };
+  # Smart home. lights controls the Matter bulbs from the Matter remotes and scenes, through matterjs-server and the nRF52840 Thread radio
+  systemd.services.lights = {
+    wantedBy = [ "multi-user.target" ];
+    after = [ "matterjs-server.service" ];
+    serviceConfig = {
+      ExecStart = "${pkgs.lights}/bin/lights run ${pkgs.writeText "lights.json" (builtins.toJSON {
+        listen = ":8080";
+        remotes = [ 10 11 ];
+        kelvin = 2700;
+        # Lit bulbs are at min(100, dial + offset) percent. A single click sets the dial to start,
+        # and each click of the wheel moves it by step, from min to 100
+        dial = { start = 40; min = 5; step = 5; };
+        # cinema is the percent in cinema mode, off when left out
+        bulbs = {
+          living = { node = 1; offset = 0; };
+          jackets = { node = 4; offset = 20; cinema = 30; };
+          hall-5 = { node = 5; offset = 20; };
+          hall-6 = { node = 6; offset = 20; };
+          hall-9 = { node = 9; offset = 20; };
+        };
+      })}";
+      DynamicUser = true;
+      Restart = "always";
+      RestartSec = 5;
     };
   };
-  services.matterjs-server.enable = true;
+  services.matterjs-server = {
+    enable = true;
+    bluetoothSupport = true; # for lights pair
+    extraArgs = [ "--bluetooth-adapter=0" ];
+  };
   services.openthread-border-router = {
     enable = true;
     backboneInterfaces = [ "wlan0" ];
@@ -353,7 +348,7 @@
     }
   ];
   networking.firewall = {
-    allowedTCPPorts = [ 8123 ]; # Home Assistant, for the phone app
+    allowedTCPPorts = [ 8080 ]; # lights scenes, for Siri Shortcuts
     allowedUDPPorts = [
       5353 # mDNS, which Matter uses to find devices
       5540 # Matter
@@ -430,7 +425,8 @@
     git
     impala                           # Wi-Fi TUI
     jq                               # JSON processor
-    netcat-openbsd                   # nc (zsh prompt)
+    lights                           # Matter pairing and remote events
+    netcat-openbsd                  # nc (zsh prompt)
     ripgrep                          # rg
     sbctl                            # Secure Boot keys
     trash-cli                        # rm alias
@@ -462,6 +458,14 @@
       # Prevent chrome bugging us for passwords
       chromium = prev.chromium.override {
         commandLineArgs = "--password-store=basic";
+      };
+
+      lights = final.buildGoModule {
+        pname = "lights";
+        version = "0";
+        src = ./lights;
+        vendorHash = "sha256-1ckWAhiyEgGgIk/9Y/bgj4msc4eNVpsRgyIpxK8hDks=";
+        env.CGO_ENABLED = 0;
       };
     })
   ];

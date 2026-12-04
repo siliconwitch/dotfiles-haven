@@ -12,6 +12,7 @@
 !/zsh/
 !/git/
 !/nvim/
+!/lights/
 
 # Runtime junk inside tracked dirs
 zsh/.zcompdump*
