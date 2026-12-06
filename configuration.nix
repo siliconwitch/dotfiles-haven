@@ -339,6 +339,7 @@
     enable = true;
     backboneInterfaces = [ "wlan0" ];
     radio.device = "/dev/serial/by-id/usb-Nordic_Semiconductor_nRF528xx_OpenThread_Device_C3BE55CF60C6-if00";
+    logLevel = "info"; # logs devices attaching to and leaving haven's radio, and its link changes
   };
   # dhcpcd disables the kernel RA handling, so haven gets no route to the on-link prefix the border router advertises on Wi-Fi
   networking.interfaces.wlan0.ipv6.routes = [
