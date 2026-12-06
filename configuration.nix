@@ -348,11 +348,10 @@
     }
   ];
   networking.firewall = {
+    # matterjs-server uses a random UDP port, and the remotes send to it minutes after haven last did, when the firewall no longer lets replies in
+    trustedInterfaces = [ "wpan0" ];
     allowedTCPPorts = [ 8080 ]; # lights scenes, for Siri Shortcuts
-    allowedUDPPorts = [
-      5353 # mDNS, which Matter uses to find devices
-      5540 # Matter
-    ];
+    allowedUDPPorts = [ 5353 ]; # mDNS, which Matter uses to find devices
   };
 
   # Games
