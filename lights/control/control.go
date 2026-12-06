@@ -23,6 +23,7 @@ type Config struct {
 	Bulbs   map[string]Bulb `json:"bulbs"`
 }
 
+// Dial is the brightness of every lit bulb outside cinema mode
 type Dial struct {
 	Start int `json:"start"` // percent, after a single click
 	Min   int `json:"min"`   // percent
@@ -31,7 +32,6 @@ type Dial struct {
 
 type Bulb struct {
 	Node   uint64 `json:"node"`
-	Offset int    `json:"offset"` // brightness is min(100, dial + offset) percent
 	Cinema int    `json:"cinema"` // brightness in cinema mode in percent, 0 for off
 }
 
@@ -50,14 +50,15 @@ type Controller struct {
 
 	mutex   sync.Mutex
 	mode    int
-	level   int            // the dial, in percent
-	buttons map[button]int // +1 for clockwise, -1 for counterclockwise, 0 for the button
-	counted map[button]int // presses counted so far in the current multi-press
+	level   int                  // the dial, in percent
+	buttons map[button]int       // +1 for clockwise, -1 for counterclockwise, 0 for the button
+	counted map[button]int       // presses counted so far in the current multi-press
+	heard   map[button]time.Time // when the button's last event arrived
+	clocks  map[uint64]clock     // the last accepted event of each remote
 	bulbs   map[uint64]*bulb
 }
 
 type bulb struct {
-	offset  int
 	cinema  int
 	state   state        // the newest state sent or reported
 	pending chan command // the newest command waiting to be sent, so a turn of the wheel never queues
@@ -71,8 +72,14 @@ type state struct {
 }
 
 type command struct {
-	state  state
-	colour bool
+	state      state
+	colour     bool
+	transition int // tenths of a second
+}
+
+type clock struct {
+	timestamp int64 // on the remote's clock, in milliseconds
+	delay     int64 // from the timestamp to arrival, in milliseconds
 }
 
 type button struct {
@@ -100,6 +107,8 @@ func New(ctx context.Context, client *matter.Client, config Config) (*Controller
 		level:   config.Dial.Start,
 		buttons: map[button]int{},
 		counted: map[button]int{},
+		heard:   map[button]time.Time{},
+		clocks:  map[uint64]clock{},
 		bulbs:   map[uint64]*bulb{},
 	}
 
@@ -111,7 +120,6 @@ func New(ctx context.Context, client *matter.Client, config Config) (*Controller
 		}
 
 		bulb := &bulb{
-			offset:  bulbConfig.Offset,
 			cinema:  bulbConfig.Cinema,
 			state:   state{false, 254, 0},
 			pending: make(chan command, 1),
@@ -168,6 +176,34 @@ func New(ctx context.Context, client *matter.Client, config Config) (*Controller
 		}
 	}
 
+	// A remote's uptime runs on the clock that dates its presses, so it gives the replay check below its first
+	// reference. Until then a press could be a replay, so it is ignored
+	for _, node := range config.Remotes {
+		go func() {
+			for {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+				result, err := client.Command(ctx, "read_attribute", map[string]any{"node_id": node, "attribute_path": "0/51/2"})
+				cancel()
+				arrived := time.Now().UnixMilli()
+
+				var uptime map[string]int64
+				if err == nil {
+					err = json.Unmarshal(result, &uptime)
+				}
+
+				if err == nil && uptime["0/51/2"] > 0 {
+					controller.mutex.Lock()
+					controller.clocks[node] = clock{uptime["0/51/2"] * 1000, arrived - uptime["0/51/2"]*1000}
+					controller.mutex.Unlock()
+					return
+				}
+
+				log.Printf("remote %d: uptime %s: %v", node, result, err)
+				time.Sleep(10 * time.Second)
+			}
+		}()
+	}
+
 	return controller, nil
 }
 
@@ -215,19 +251,38 @@ func (c *Controller) HandleEvent(event matter.Event) {
 			return
 		}
 
+		// A remote that lost its subscription holds its presses and replays them when matterjs-server subscribes again,
+		// up to 15 minutes later. A press that took longer to arrive than the last accepted one is stale. The allowance
+		// covers retries and the BILRESA's clock running up to 3% slow, and a remote's clock restarting means it rebooted
+		delay := time.Now().UnixMilli() - nodeEvent.Timestamp
+		last, known := c.clocks[nodeEvent.Node]
+
+		if !known || nodeEvent.Timestamp >= last.timestamp && delay-last.delay > 3000+(nodeEvent.Timestamp-last.timestamp)*3/100 {
+			return
+		}
+
+		c.clocks[nodeEvent.Node] = clock{nodeEvent.Timestamp, delay}
+
 		var data struct {
 			Current int `json:"currentNumberOfPressesCounted"`
 			Total   int `json:"totalNumberOfPressesCounted"`
 		}
 		json.Unmarshal(nodeEvent.Data, &data)
 
-		// The wheel reports each click as a press, like the button. InitialPress starts a multi-press, MultiPressOngoing
-		// counts each further press and MultiPressComplete ends it, so each event acts on the presses not yet counted
+		// The wheel reports each click as a press, like the button. InitialPress starts a multi-press and repeats within
+		// it without counting, MultiPressOngoing carries the count, which jumps several clicks on a fast turn, and
+		// MultiPressComplete ends it. Each event acts on the presses not yet counted. A press a second after the last
+		// event starts a new multi-press, so a lost MultiPressComplete doesn't join two
 		previous := c.counted[pressed]
+		if time.Since(c.heard[pressed]) > time.Second {
+			previous = 0
+		}
+		c.heard[pressed] = time.Now()
+
 		count := 0
 		switch nodeEvent.Event {
 		case 1: // InitialPress
-			previous, count = 0, 1
+			count = max(previous, 1)
 		case 5: // MultiPressOngoing
 			count = data.Current
 		case 6: // MultiPressComplete
@@ -247,30 +302,59 @@ func (c *Controller) HandleEvent(event matter.Event) {
 
 		// The first click acts at once. A second click overrides it, and each bulb sends only its newest state
 		if direction == 0 && previous == 0 {
-			anyOff := false
-			for _, bulb := range c.bulbs {
-				anyOff = anyOff || !bulb.state.on
-			}
-
-			if anyOff {
-				c.level = c.dial.Start
-				c.apply(on)
-			} else {
-				c.apply(off)
-			}
+			c.toggle()
 		}
 
 		if direction == 0 && previous < 2 && count >= 2 {
-			c.apply(cinema)
+			c.apply(cinema, 0)
 		}
 
-		if direction == 0 || c.mode != on {
-			return
+		if direction != 0 {
+			c.turn(direction * (count - previous))
 		}
-
-		c.level = min(max(c.level+direction*(count-previous)*c.dial.Step, c.dial.Min), 100)
-		c.apply(on)
 	}
+}
+
+func (c *Controller) Toggle() {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	c.toggle()
+}
+
+func (c *Controller) Turn(clicks int) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+
+	c.turn(clicks)
+}
+
+// toggle turns every bulb on at the dial's start when any bulb is off, and otherwise turns every bulb off. The caller
+// holds the mutex
+func (c *Controller) toggle() {
+	anyOff := false
+	for _, bulb := range c.bulbs {
+		anyOff = anyOff || !bulb.state.on
+	}
+
+	if anyOff {
+		c.level = c.dial.Start
+		c.apply(on, 0)
+		return
+	}
+
+	c.apply(off, 0)
+}
+
+// turn moves the dial by clicks of the wheel, in on mode only. The caller holds the mutex
+func (c *Controller) turn(clicks int) {
+	if c.mode != on {
+		return
+	}
+
+	// The wheel reports about every half second, so each bulb fades for that long to move smoothly between reports
+	c.level = min(max(c.level+clicks*c.dial.Step, c.dial.Min), 100)
+	c.apply(on, 5)
 }
 
 func (c *Controller) Scene(name string) error {
@@ -280,11 +364,11 @@ func (c *Controller) Scene(name string) error {
 	switch name {
 	case "on":
 		c.level = c.dial.Start
-		c.apply(on)
+		c.apply(on, 0)
 	case "off":
-		c.apply(off)
+		c.apply(off, 0)
 	case "cinema":
-		c.apply(cinema)
+		c.apply(cinema, 0)
 	default:
 		return ErrUnknownScene
 	}
@@ -292,15 +376,16 @@ func (c *Controller) Scene(name string) error {
 	return nil
 }
 
-// apply sends every bulb its brightness for the mode. The caller holds the mutex
-func (c *Controller) apply(mode int) {
+// apply sends every bulb its brightness for the mode, fading over transition tenths of a second. The caller holds
+// the mutex
+func (c *Controller) apply(mode int, transition int) {
 	c.mode = mode
 
 	for _, bulb := range c.bulbs {
 		percent := 0
 		switch mode {
 		case on:
-			percent = min(100, c.level+bulb.offset)
+			percent = c.level
 		case cinema:
 			percent = bulb.cinema
 		}
@@ -322,7 +407,7 @@ func (c *Controller) apply(mode int) {
 		default:
 		}
 
-		bulb.pending <- command{wanted, colour}
+		bulb.pending <- command{wanted, colour, transition}
 		bulb.busy = true
 		bulb.state = wanted
 	}
@@ -354,7 +439,7 @@ func (c *Controller) send(node uint64, bulb *bulb) {
 				"endpoint_id":  1,
 				"cluster_id":   8,
 				"command_name": "MoveToLevelWithOnOff",
-				"payload":      map[string]int{"level": pending.state.level, "transitionTime": 0, "optionsMask": 0, "optionsOverride": 0},
+				"payload":      map[string]int{"level": pending.state.level, "transitionTime": pending.transition, "optionsMask": 0, "optionsOverride": 0},
 			}
 		}
 

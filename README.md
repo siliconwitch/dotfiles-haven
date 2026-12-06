@@ -246,15 +246,17 @@ To set it up:
 
 Every remote and every channel on it does the same:
 
-- **Single click:** when any bulb is off, turns every bulb on at `min(100, dial + offset)` percent with the dial at its start. Otherwise turns every bulb off.
+- **Single click:** when any bulb is off, turns every bulb on at the dial's start brightness. Otherwise turns every bulb off.
 - **Double click:** cinema mode. Every bulb goes to its `cinema` brightness, or off.
-- **Wheel:** moves the dial, outside cinema mode and while the bulbs are on.
+- **Wheel:** brightens or dims every bulb by the dial's step, outside cinema mode and while the bulbs are on.
 
 To set the same states from elsewhere, for example from a Siri Shortcut's "Get Contents of URL" action with method POST, use the scene `on`, `off` or `cinema`:
 
 ```sh
 curl -X POST http://haven.local:8080/scene/on
 ```
+
+`POST /toggle` acts like a single click, and `POST /dial/up` and `POST /dial/down` like one click of the wheel. On the TV desktop, Mod+Left toggles the lights, Mod+Up and Mod+Down change their brightness, and Mod+Right sets cinema mode.
 
 To add a device:
 

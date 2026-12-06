@@ -36,6 +36,11 @@ binds {
 
     Mod+Escape                  hotkey-overlay-title="Projector on/off" repeat=false { spawn "systemctl" "start" "projector-toggle.service"; }
 
+    Mod+Left                    hotkey-overlay-title="Lights on/off" repeat=false   { spawn "curl" "-X" "POST" "http://127.0.0.1:8080/toggle"; }
+    Mod+Right                   hotkey-overlay-title="Lights cinema" repeat=false   { spawn "curl" "-X" "POST" "http://127.0.0.1:8080/scene/cinema"; }
+    Mod+Up                      hotkey-overlay-title="Lights brighter"              { spawn "curl" "-X" "POST" "http://127.0.0.1:8080/dial/up"; }
+    Mod+Down                    hotkey-overlay-title="Lights dimmer"                { spawn "curl" "-X" "POST" "http://127.0.0.1:8080/dial/down"; }
+
     XF86AudioRaiseVolume                                                            { spawn-sh r#"wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.025+ -l 1.0 && wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{ printf "%d%s\n", $2 * 100 + 0.5, $3 == "[MUTED]" ? " muted" : "" }' > $XDG_RUNTIME_DIR/wob"#; }
     XF86AudioLowerVolume                                                            { spawn-sh r#"wpctl set-volume @DEFAULT_AUDIO_SINK@ 0.025- && wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{ printf "%d%s\n", $2 * 100 + 0.5, $3 == "[MUTED]" ? " muted" : "" }' > $XDG_RUNTIME_DIR/wob"#; }
     XF86AudioMute                                                                   { spawn-sh r#"wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle && wpctl get-volume @DEFAULT_AUDIO_SINK@ | awk '{ printf "%d%s\n", $2 * 100 + 0.5, $3 == "[MUTED]" ? " muted" : "" }' > $XDG_RUNTIME_DIR/wob"#; }

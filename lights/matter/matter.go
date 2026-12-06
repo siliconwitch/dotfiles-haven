@@ -32,11 +32,12 @@ type Node struct {
 }
 
 type NodeEvent struct {
-	Node     uint64          `json:"node_id"`
-	Endpoint int             `json:"endpoint_id"`
-	Cluster  int             `json:"cluster_id"`
-	Event    int             `json:"event_id"`
-	Data     json.RawMessage `json:"data"`
+	Node      uint64          `json:"node_id"`
+	Endpoint  int             `json:"endpoint_id"`
+	Cluster   int             `json:"cluster_id"`
+	Event     int             `json:"event_id"`
+	Timestamp int64           `json:"timestamp"` // milliseconds on the device's clock
+	Data      json.RawMessage `json:"data"`
 }
 
 type message struct {

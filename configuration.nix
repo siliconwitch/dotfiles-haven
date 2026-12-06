@@ -313,16 +313,16 @@
         listen = ":8080";
         remotes = [ 10 11 ];
         kelvin = 2700;
-        # Lit bulbs are at min(100, dial + offset) percent. A single click sets the dial to start,
-        # and each click of the wheel moves it by step, from min to 100
-        dial = { start = 40; min = 5; step = 5; };
+        # Brightness in percent. A single click turns every bulb on at start,
+        # and each click of the wheel moves them all by step, from min to 100
+        dial = { start = 70; min = 5; step = 5; };
         # cinema is the percent in cinema mode, off when left out
         bulbs = {
-          living = { node = 1; offset = 0; };
-          jackets = { node = 4; offset = 20; cinema = 30; };
-          hall-5 = { node = 5; offset = 20; };
-          hall-6 = { node = 6; offset = 20; };
-          hall-9 = { node = 9; offset = 20; };
+          living = { node = 1; };
+          jackets = { node = 4; cinema = 30; };
+          hall-5 = { node = 5; };
+          hall-6 = { node = 6; };
+          hall-9 = { node = 9; };
         };
       })}";
       DynamicUser = true;

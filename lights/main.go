@@ -17,7 +17,7 @@ import (
 )
 
 const usage = `usage:
-  lights run <config.json>  control the bulbs from the remotes and serve POST /scene/<name>
+  lights run <config.json>  control the bulbs from the remotes and serve POST /scene/<name>, /toggle and /dial/<up|down>
   lights pair <code>        add a device with its Matter pairing code
   lights remove <node>      remove a device
   lights watch              print the events devices send`
@@ -64,6 +64,18 @@ func main() {
 				return
 			}
 
+			w.WriteHeader(http.StatusNoContent)
+		})
+		http.HandleFunc("POST /toggle", func(w http.ResponseWriter, r *http.Request) {
+			controller.Toggle()
+			w.WriteHeader(http.StatusNoContent)
+		})
+		http.HandleFunc("POST /dial/up", func(w http.ResponseWriter, r *http.Request) {
+			controller.Turn(1)
+			w.WriteHeader(http.StatusNoContent)
+		})
+		http.HandleFunc("POST /dial/down", func(w http.ResponseWriter, r *http.Request) {
+			controller.Turn(-1)
 			w.WriteHeader(http.StatusNoContent)
 		})
 		go func() {
