@@ -129,6 +129,20 @@
   # Swap
   zramSwap.enable = true;
 
+  # Always on. The power button does nothing and the box never sleeps. The polkit rules leave power-off to root
+  services.logind.settings.Login = {
+    HandlePowerKey = "ignore";
+    HandlePowerKeyLongPress = "ignore";
+    HandleSuspendKey = "ignore";
+    HandleHibernateKey = "ignore";
+  };
+  systemd.sleep.settings.Sleep = {
+    AllowSuspend = "no";
+    AllowHibernation = "no";
+    AllowHybridSleep = "no";
+    AllowSuspendThenHibernate = "no";
+  };
+
   # SSH. Passwords stay on for emergency access from a borrowed device
   services.openssh = {
     enable = true;
@@ -272,6 +286,12 @@
           action.lookup("verb") == "start" &&
           subject.user == "tv") {
         return polkit.Result.YES;
+      }
+    });
+    polkit.addRule(function(action, subject) {
+      if (action.id.indexOf("org.freedesktop.login1.power-off") == 0 ||
+          action.id.indexOf("org.freedesktop.login1.halt") == 0) {
+        return polkit.Result.NO;
       }
     });
   '';
