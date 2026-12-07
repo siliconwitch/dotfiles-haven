@@ -52,6 +52,7 @@ input {
             options "caps:none"
         }
     }
+    disable-power-key-handling // keeps the box on when the power button is knocked
 }
 
 cursor {
